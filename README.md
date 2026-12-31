@@ -1,17 +1,19 @@
 # @bounded-systems/verify
 
 Standalone, out-of-page verifier. Given a deployed site URL (or a local `dist/`
-directory) carrying a published Sigstore **bundle**, it proves **out of band** that
-the served bytes are exactly what an allowed identity built and logged — offline,
-no trust in the page itself.
+directory) carrying a published Sigstore **bundle**, it checks **out of band** that
+the files the site's signed manifest names are what the builder named in the site's
+`provenance.json` built and logged. The output prints that builder: compare it with
+the repository you expect.
 
 What it checks, in-process via [`sigstore-js`](https://github.com/sigstore/sigstore-js):
 
 - signature over the whole-site manifest;
-- certificate chain to the Fulcio root (bundled trusted root — **no network**);
-- Rekor inclusion proof (offline; not the deprecated Rekor query API);
+- certificate chain to the Fulcio root (sigstore-js gets the public-good trusted root
+  through TUF, which uses the network);
+- Rekor inclusion proof (from the bundle; not the deprecated Rekor query API);
 - issuer + certificate SAN matched against the site's declared builder identity;
-- then re-hashes every served file against the signed manifest, tolerating known,
+- then re-hashes every file the signed manifest names. For a URL it tolerates known,
   named CDN edge transforms (the signed body must still be intact underneath).
 
 ## Usage
@@ -26,7 +28,8 @@ deno run -A jsr:@bounded-systems/verify ./dist
 
 Inputs are read from the target: `provenance.json` (the builder identity — nothing
 is hardcoded), the whole-site `site.sha256` manifest, and the `.sigstore.json`
-bundle. Exit code `0` on success, `1` on any verification failure.
+bundle. Exit code `0` on success, `1` on a verification failure or an input that cannot
+be read, `2` when no target is given.
 
 ## Library API
 
@@ -40,7 +43,7 @@ import { verifyManifestBundle, verifySite } from "jsr:@bounded-systems/verify";
 ### `verifyManifestBundle({ bundle, manifest, identity?, issuer?, verifyImpl? })`
 
 The core primitive: cryptographically verifies a Sigstore **bundle** over a signed
-manifest, in-process and offline (the same `sigstore.verify(...)` call the CLI makes).
+manifest, in-process (the same `sigstore.verify(...)` call the CLI makes).
 
 | field | type | notes |
 | --- | --- | --- |
@@ -52,7 +55,9 @@ manifest, in-process and offline (the same `sigstore.verify(...)` call the CLI m
 
 Resolves to `{ verified: true, identity, issuer }`. Throws a typed `VerifyError`
 (with `.code` ∈ `MISSING_BUNDLE` · `MISSING_MANIFEST` · `BUNDLE_VERIFICATION_FAILED`
-· `IDENTITY_MISMATCH`) on any failure.
+· `IDENTITY_MISMATCH`) when an input is missing or verification fails. A `bundle` string
+that is not JSON, or an `identity` string that is not a valid regular expression, throws
+a `SyntaxError`.
 
 ```js
 const { verified, identity } = await verifyManifestBundle({
@@ -66,7 +71,7 @@ const { verified, identity } = await verifyManifestBundle({
 
 The full out-of-band flow the CLI runs: loads `provenance.json`, `site.sha256` and
 the bundle from a deployed URL or local `dist/`, verifies the bundle, then re-hashes
-every served file (tolerating known CDN edge transforms). Progress is delivered to
+every file the manifest names (tolerating known CDN edge transforms). Progress is delivered to
 the optional `onLog(line)` callback — nothing is printed and the process is never
 exited. Returns a structured result:
 
